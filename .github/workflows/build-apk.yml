@@ -6,89 +6,58 @@ on:
   push:
     branches: [ main ]
 
-permissions:
-  contents: read
-
 jobs:
   build:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Extract JOo project
-        shell: bash
-        run: |
-          set -e
-          ZIP=$(find . -maxdepth 1 -iname "*.zip" -print -quit)
-          if [ -z "$ZIP" ]; then
-            echo "JOo ZIP not found"
-            exit 1
-          fi
-
-          mkdir extracted
-          unzip -q "$ZIP" -d extracted
-
-          PROJECT=$(find extracted -type f \( \
-            -name settings.gradle -o \
-            -name settings.gradle.kts \
-          \) -print -quit | xargs -r dirname)
-
-          if [ -z "$PROJECT" ]; then
-            echo "Android Gradle project not found in ZIP"
-            exit 1
-          fi
-
-          cp -a "$PROJECT"/. .
-          test -d app || { echo "app folder missing"; exit 1; }
-
-      - name: Setup Java
-        uses: actions/setup-java@v5
+      - name: Set up Java
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Prepare Android SDK
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        run: sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Extract JOo source
         shell: bash
         run: |
-          set -e
-          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-          export ANDROID_SDK_ROOT="$ANDROID_HOME"
-          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
-
-          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" \
-            -type f -name sdkmanager | sort -V | tail -n 1)
-
-          if [ -z "$SDKMANAGER" ]; then
-            echo "sdkmanager not found"
-            exit 1
+          if [ -f settings.gradle ]; then
+            echo "Android project already exists"
+          else
+            ZIP_FILE="JOo_Android_v07_Complete_Source.zip"
+            if [ ! -f "$ZIP_FILE" ]; then
+              echo "Source ZIP not found: $ZIP_FILE"
+              exit 1
+            fi
+            mkdir -p /tmp/joo_source
+            unzip -q "$ZIP_FILE" -d /tmp/joo_source
+            SETTINGS_FILE=$(find /tmp/joo_source -name settings.gradle -print -quit)
+            if [ -z "$SETTINGS_FILE" ]; then
+              echo "settings.gradle not found"
+              exit 1
+            fi
+            PROJECT_DIR=$(dirname "$SETTINGS_FILE")
+            cp -a "$PROJECT_DIR"/. "$GITHUB_WORKSPACE"/
           fi
 
-          yes | "$SDKMANAGER" --licenses || true
-
-          "$SDKMANAGER" \
-            "platform-tools" \
-            "platforms;android-35" \
-            "platforms;android-36" \
-            "build-tools;35.0.0" \
-            "build-tools;36.0.0"
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
 
       - name: Build JOo APK
-        shell: bash
-        run: |
-          set -e
-          if [ -f gradlew ]; then
-            chmod +x gradlew
-            ./gradlew --no-daemon assembleDebug
-          else
-            gradle --no-daemon assembleDebug
-          fi
+        run: gradle --no-daemon assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: JOo-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
+          name: JOo-0.7.0-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
